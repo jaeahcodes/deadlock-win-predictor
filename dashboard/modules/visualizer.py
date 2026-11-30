@@ -67,6 +67,7 @@ class deadlockVisualizer:
         ax.grid(True, linestyle='--', alpha=0.5)
         return fig
 
+    # plots networth on a stacked graph over the course of a game
     def plotNetworth(df, min = "minutes",
                     networth = "player_net_worth",
                     kills = "gold_players",
@@ -74,14 +75,25 @@ class deadlockVisualizer:
                     neutral = "gold_neutral",
                     boss = "gold_bosses",
                     treasure = "gold_treasure",
-                    denies = "gold_denied"):
+                    denies = "gold_denied",
+                    gold_lost = "gold_lost"):
+        """
+        Creates a plot of a players net worth over the course of a game.
+        
+        Uses a selected hero from a match as a dataframe, and selects all statistics that go into net worth for a stacked plot.
+        
+        Returns:
+            Plotted net worth over the course of a match.
+        """
         
         fig, ax = plt.subplots(figsize = (10,6))
         
         # stacking gold sources for graph
         sources = [kills, laning, neutral, boss, treasure, denies]
         labels = ["Players", "Laning", "Neutral", "Boss", "Treasure", "Denies"]
-        colors = ["#49a467", "#2e7360", "#2e7312", "#4c8f31", "#92d277", "#57c22d"]
+        
+        # colors not final 
+        colors = ["#49a467", "#2e7360", "#2e7312", "#4c8f31", "#92d277","#8DDCDC"]
         
         ax.stackplot(
             df[min],
@@ -90,6 +102,8 @@ class deadlockVisualizer:
             colors = colors,
             alpha = 0.75
         )
+        # plot lost gold (souls) in the negative
+        ax.stackplot(df[min], df[gold_lost], labels = ["Gold Lost"], colors = ["#A51414"] )
         
         ax.plot(
             df[min],
@@ -99,10 +113,10 @@ class deadlockVisualizer:
             label = "Total Net Worth"
         )
         
-        ax.set_title("Net Worth and Sources over Match Duration", fontsize=12, fontweight='bold')
-        ax.set_xlabel('Match Time (Minutes)', fontsize=11)
-        ax.set_ylabel("Souls / Gold", fontsize=11)
-        ax.grid(True, linestyle='--', alpha=0.4)
+        ax.set_title("Net Worth and Sources over Match Duration", fontsize = 12, fontweight='bold')
+        ax.set_xlabel('Match Time (Minutes)', fontsize = 11)
+        ax.set_ylabel("Souls / Gold", fontsize = 11)
+        ax.grid(True, linestyle = ':', alpha=0.4)
         ax.legend(loc = "upper left")
         return fig
         

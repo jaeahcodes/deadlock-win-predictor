@@ -162,6 +162,7 @@ class matchSearcher:
             COALESCE(gold_boss_orb, 0)) AS gold_bosses,
             gold_treasure,
             gold_denied,
+            -1 * gold_death_loss as gold_lost,
             total_kills,
             total_deaths,
             total_assists,
