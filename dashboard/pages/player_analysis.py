@@ -7,6 +7,9 @@ import duckdb
 import os
 import time
 
+
+# connect to database
+# connects to data on my computer for now
 @st.cache_resource
 def load_database():
 
@@ -35,6 +38,8 @@ from modules.visualizer import deadlockVisualizer
 from modules.matchsearch import matchSearcher
 # from modules.(MODEL) import winModeler 
 
+# function to matches based on modules created by matchsearch
+# needed because of searcher, may find way to get rid of
 def get_player_matches(match_id):
     
     searcher = matchSearcher(
@@ -44,7 +49,8 @@ def get_player_matches(match_id):
 
     return searcher.findPlayerMatches(data="match_player")
 
-
+# function to gather match info based on modules created by matchsearch
+# needed because of searcher, may find way to get rid of
 def get_match_info(hero_id, team, match_id):
     searcher = matchSearcher(
     con = con,
@@ -60,6 +66,8 @@ def get_match_info(hero_id, team, match_id):
     
 st.set_page_config(page_title = "Deadlock Win Predictor", layout = "wide")
 
+# function to make a graph using modules from visualizer code
+# used to stop repeating code 
 def makeGraph(match_info, stats, name):
     stats = stats
     name = name
@@ -206,10 +214,20 @@ if (
     c4.metric("Net-worth", int(match_info["total_net_worth"].iloc[-1]))
     
     
+    # Use progress style bars for impact based on HLTV https://www.hltv.org/stats/players/21167/donk?csVersion=CS2
+    # replace with normalized scores when able to be calculated
+    score = 75
+    st.progress(score, text=f"Test1: {score}/100")
+    st.progress(score, text=f"Test2: {score}/100")
+    st.progress(score, text=f"Test3: {score}/100")
+    st.progress(score, text=f"Test4: {score}/100")
+    
+    # graphs for statistics
     graphCol1, graphCol2, graphCol3 = st.columns(3)
     
     graphStats = ["player_kills", "player_deaths", "player_assists"]
     graphNames = ["Kills", "Deaths", "Assists"]
+    
     
     graphColumns = [graphCol1, graphCol2, graphCol3]
     
@@ -218,10 +236,11 @@ if (
         
         with col:
             st.pyplot(fig)
-            
     
+    # graph overall networth during match
     networthGraph = deadlockVisualizer.plotNetworth(match_info)
     st.pyplot(networthGraph)
+    
 # conditional format for when a player has no info selected
 elif st.session_state.playerInfo is None:
     st.subheader("Match Overview")
