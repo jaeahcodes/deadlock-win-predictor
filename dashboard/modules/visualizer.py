@@ -28,14 +28,23 @@ class deadlockVisualizer:
             Plotted win chance over the course of a game
         """
         
+        outcome = "Won" if winner == team else "Lost"
+        
         fig, ax = plt.subplots(figsize = (10,4))
-        ax.plot(min, prob, marker='o', color='#1f77b4', linewidth=2.5, label='Team 0 Win Probability')
+        
+        ax.plot(min, prob, marker='o', color='#1f77b4', linewidth=2.5, label = f'Team {team} Win Probability')
+        
         ax.axhline(0.5, color='gray', linestyle='--', alpha=0.7)
-        ax.fill_between(min, 0.5, prob, where=(np.array(prob) >= 0.5), color='#1f77b4', alpha=0.15)
-        ax.fill_between(min, 0.5, prob, where=(np.array(prob) < 0.5), color='#d62728', alpha=0.15)
-        ax.set_title(f'Win Probability Curve — Match {matchID} (Actual Winner: {winner})', fontsize=13, fontweight='bold')
+        
+        ax.fill_between(min, 0.5, prob, where=(np.array(prob) >= 0.5), interpolate = True, color='#1f77b4', alpha=0.15)
+        ax.fill_between(min, 0.5, prob, where=(np.array(prob) < 0.5), interpolate = True, color='#d62728', alpha=0.15)
+        
+        ax.set_title(f'Win Probability Curve — Match {matchID} (Actual Outcome: {outcome})', fontsize=13, fontweight='bold')
+        
         ax.set_xlabel('Match Time (Minutes)', fontsize=11)
-        ax.set_ylabel(f'Team {team} Win Probability', fontsize=11)
+        
+        ax.set_ylabel(f'{team} Win Probability', fontsize=11)
+        
         ax.set_ylim(0, 1)
         ax.grid(True, linestyle='--', alpha=0.5)
         ax.legend()
