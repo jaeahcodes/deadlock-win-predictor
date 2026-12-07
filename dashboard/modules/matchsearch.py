@@ -163,16 +163,17 @@ class matchSearcher:
             gold_treasure,
             gold_denied,
             -1 * gold_death_loss as gold_lost,
-            total_kills,
-            total_deaths,
-            total_assists,
-            total_net_worth
         FROM {data}
         WHERE hero_id = ?
         AND team = ?
         AND match_id = ?
-        ORDER BY stat_time_stamp_s ASC""", [heroID, team, matchID]).df()
+        ORDER BY stat_time_stamp_s, hero_id ASC""", [heroID, team, matchID]).df()
         
+        #
+        #    total_kills,
+        #    total_deaths,
+        #    total_assists,
+        #   total_net_worth
         extracted_rows = extracted_rows.fillna(0)
         
         
@@ -201,3 +202,18 @@ class matchSearcher:
         modeled_rows = modeled_rows.fillna(0)
         
         return modeled_rows
+    
+    def getMatchTimestamps(self, data, matchID = None):
+        
+        matchID = matchID if matchID is not None else self.matchID
+        
+        return [
+            row[0] for row in self.con.execute(f"""
+            SELECT DISTINCT stat_time_stamp_s
+            FROM {data}
+            WHERE match_id = ?
+                AND stat_time_stamp_s IS NOT NULL
+                AND stat_time_stamp_s > 0
+            ORDER BY stat_time_stamp_s ASC
+            """, [matchID]).fetchall()
+        ]
