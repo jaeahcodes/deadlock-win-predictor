@@ -52,5 +52,7 @@ python3 scripts/data_extraction/extract_match_player_binned.py --target-matches 
 ## Contributing Members
 
 [**Carter Pasternak**](https://github.com/McCrispy-gif)
+
 [**Jaeah Kim**](https://github.com/jaeahcodes)
+
 [**Taha Ziad**](https://github.com/tahaz)
