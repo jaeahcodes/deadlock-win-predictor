@@ -76,8 +76,8 @@
     "sustain_ratio",
     "mitigation_share"
   ],
-  "best_iteration": 1499,
-  "ticks_per_train_match": 2,
-  "train_row_count": 20016372,
+  "best_iteration": 2500,
+  "ticks_per_train_match": 3,
+  "train_row_count": 30009684,
   "train_match_count": 834148
 }
