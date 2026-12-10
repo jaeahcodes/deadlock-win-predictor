@@ -2,9 +2,9 @@
   "type": "side_agnostic_time_platt",
   "formula": "logit = w0*d + w1*d*(elapsed_min/30) + w2*d*(ln(1+elapsed_min)/3)",
   "weights": {
-    "diff": 4.561508655548096,
-    "diff_x_time_linear": 0.933304488658905,
-    "diff_x_time_log": -3.2543346881866455
+    "diff": 4.535457134246826,
+    "diff_x_time_linear": 1.0663799047470093,
+    "diff_x_time_log": -3.362548828125
   },
-  "calibration_match_ticks": 450736
+  "calibration_match_ticks": 842640
 }

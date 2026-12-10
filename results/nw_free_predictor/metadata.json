@@ -31,9 +31,6 @@
     "d_player_dmg_mix",
     "d_creep_dmg_mix",
     "d_neutral_dmg_mix",
-    "shot_accuracy",
-    "hero_bullet_share",
-    "crit_rate",
     "dmg_trade_ratio",
     "d_dmg_trade_ratio",
     "sustain_ratio",
@@ -68,16 +65,13 @@
     "d_player_dmg_mix",
     "d_creep_dmg_mix",
     "d_neutral_dmg_mix",
-    "shot_accuracy",
-    "hero_bullet_share",
-    "crit_rate",
     "dmg_trade_ratio",
     "d_dmg_trade_ratio",
     "sustain_ratio",
     "mitigation_share"
   ],
-  "best_iteration": 2500,
-  "ticks_per_train_match": 3,
-  "train_row_count": 30009684,
-  "train_match_count": 834148
+  "best_iteration": 2000,
+  "ticks_per_train_match": 2,
+  "train_row_count": 37298172,
+  "train_match_count": 1554104
 }

@@ -43,16 +43,13 @@ SELF_RATIO_COLS = [
     "d_player_dmg_mix",
     "d_creep_dmg_mix",
     "d_neutral_dmg_mix",
-    "shot_accuracy",
-    "hero_bullet_share",
-    "crit_rate",
     "dmg_trade_ratio",
     "d_dmg_trade_ratio",
     "sustain_ratio",
     "mitigation_share",
 ]
 
-# 34 nw_free features: elapsed_min + 18 hero-time z-scores + 15 self ratios
+# 31 nw_free features: elapsed_min + 18 hero-time z-scores + 12 self ratios
 FEATURE_COLS = ["elapsed_min"] + [f"{col}_z" for col in Z_BASE_COLS] + SELF_RATIO_COLS
 
 
@@ -157,10 +154,6 @@ def prepare_feature_cache(
                 MAX(COALESCE(player_damage, 0))::FLOAT AS player_dmg,
                 MAX(COALESCE(player_damage_taken, 0))::FLOAT AS dmg_taken,
                 MAX(COALESCE(player_deaths, 0))::FLOAT AS deaths,
-                MAX(COALESCE(shots_hit, 0))::FLOAT AS shots_hit,
-                MAX(COALESCE(shots_missed, 0))::FLOAT AS shots_missed,
-                MAX(COALESCE(hero_bullets_hit, 0))::FLOAT AS hero_hits,
-                MAX(COALESCE(hero_bullets_hit_crit, 0))::FLOAT AS hero_crits,
                 MAX(COALESCE(damage_mitigated, 0))::FLOAT AS mitigated,
                 MAX(COALESCE(self_healing, 0))::FLOAT AS self_heal,
                 MAX(COALESCE(teammate_healing, 0))::FLOAT AS mate_heal,
@@ -189,8 +182,7 @@ def prepare_feature_cache(
                     (stat_time_stamp_s - COALESCE(LAG(stat_time_stamp_s) OVER w, 0))::FLOAT
                 ) / 60.0::FLOAT AS dt_min,
                 boss_dmg, neutral_dmg, creep_dmg, player_dmg, dmg_taken, deaths,
-                shots_hit, shots_missed, hero_hits, hero_crits, mitigated,
-                self_heal, mate_heal, mate_barrier, self_barrier, denies,
+                mitigated, self_heal, mate_heal, mate_barrier, self_barrier, denies,
                 GREATEST(0.0::FLOAT, boss_dmg - COALESCE(LAG(boss_dmg) OVER w, 0.0::FLOAT)) AS d_boss_dmg,
                 GREATEST(0.0::FLOAT, neutral_dmg - COALESCE(LAG(neutral_dmg) OVER w, 0.0::FLOAT)) AS d_neutral_dmg,
                 GREATEST(0.0::FLOAT, creep_dmg - COALESCE(LAG(creep_dmg) OVER w, 0.0::FLOAT)) AS d_creep_dmg,
@@ -207,7 +199,6 @@ def prepare_feature_cache(
                 COUNT(*) OVER (PARTITION BY match_id, stat_time_stamp_s) AS lobby_n
             FROM with_flow
             WHERE stat_time_stamp_s > 0
-              AND stat_time_stamp_s < match_max_ts
         )
         SELECT
             match_id,
@@ -239,9 +230,6 @@ def prepare_feature_cache(
             (d_player_dmg / (d_player_dmg + d_boss_dmg + d_creep_dmg + d_neutral_dmg + 1.0::FLOAT))::FLOAT AS d_player_dmg_mix,
             (d_creep_dmg / (d_player_dmg + d_boss_dmg + d_creep_dmg + d_neutral_dmg + 1.0::FLOAT))::FLOAT AS d_creep_dmg_mix,
             (d_neutral_dmg / (d_player_dmg + d_boss_dmg + d_creep_dmg + d_neutral_dmg + 1.0::FLOAT))::FLOAT AS d_neutral_dmg_mix,
-            (shots_hit / (shots_hit + shots_missed + 1.0::FLOAT))::FLOAT AS shot_accuracy,
-            (hero_hits / (shots_hit + 1.0::FLOAT))::FLOAT AS hero_bullet_share,
-            (hero_crits / (hero_hits + 1.0::FLOAT))::FLOAT AS crit_rate,
             ((player_dmg + boss_dmg) / (dmg_taken + 1.0::FLOAT))::FLOAT AS dmg_trade_ratio,
             ((d_player_dmg + d_boss_dmg) / (d_dmg_taken + 1.0::FLOAT))::FLOAT AS d_dmg_trade_ratio,
             ((self_heal + mate_heal + mate_barrier + self_barrier) / (dmg_taken + 1.0::FLOAT))::FLOAT AS sustain_ratio,
