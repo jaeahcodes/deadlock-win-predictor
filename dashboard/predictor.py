@@ -11,11 +11,8 @@ RAW_STAT_ALIASES = {
     "creep_damage": "creep_dmg",
     "player_damage": "player_dmg",
     "player_damage_taken": "dmg_taken",
+    "damage_taken": "dmg_taken",
     "player_deaths": "deaths",
-    "shots_hit": "shots_hit",
-    "shots_missed": "shots_missed",
-    "hero_bullets_hit": "hero_hits",
-    "hero_bullets_hit_crit": "hero_crits",
     "damage_mitigated": "mitigated",
     "self_healing": "self_heal",
     "teammate_healing": "mate_heal",
@@ -32,7 +29,7 @@ def _sigmoid(logits: np.ndarray | float) -> np.ndarray | float:
 
 
 def _to_records(rows: Any) -> list[dict[str, Any]]:
-    #accepts polars dataframe, pandas dataframe, or list of dicts
+    # accepts polars dataframe, pandas dataframe, or list of dicts
     if isinstance(rows, list):
         return rows
     if hasattr(rows, "to_dicts"):
@@ -40,6 +37,17 @@ def _to_records(rows: Any) -> list[dict[str, Any]]:
     if hasattr(rows, "to_dict"):
         return rows.to_dict(orient="records")
     raise TypeError("expected a list of dicts, pandas dataframe, or polars dataframe")
+
+
+def _normalize_table(table: Any) -> dict[str, list[Any]]:
+    if isinstance(table, dict):
+        return table
+    if hasattr(table, "to_dict"):
+        try:
+            return table.to_dict(as_series=False)
+        except TypeError:
+            return table.to_dict(orient="list")
+    raise TypeError("expected dict, polars dataframe, or pandas dataframe for zstats table")
 
 
 def _load_parquet_dict(path: Path) -> dict[str, list[Any]]:
@@ -74,9 +82,11 @@ def _get_stat(row: dict[str, Any], short_name: str) -> float:
 def _get_timestamp_s(row: dict[str, Any]) -> float:
     if "stat_time_stamp_s" in row and row["stat_time_stamp_s"] is not None:
         return float(row["stat_time_stamp_s"])
+    if "time_stamp_s" in row and row["time_stamp_s"] is not None:
+        return float(row["time_stamp_s"])
     if "elapsed_min" in row and row["elapsed_min"] is not None:
         return float(row["elapsed_min"]) * 60.0
-    raise ValueError("each player row must include 'stat_time_stamp_s' or 'elapsed_min'")
+    raise ValueError("each player row must include 'stat_time_stamp_s', 'time_stamp_s', or 'elapsed_min'")
 
 
 def _player_key(row: dict[str, Any], fallback_idx: int) -> tuple[Any, ...]:
@@ -95,11 +105,15 @@ class LiveWinPredictor:
             import joblib
 
             bundle = joblib.load(path)
-            self.model: lgb.Booster = bundle["model"]
+            self.model: lgb.Booster = (
+                lgb.Booster(model_str=bundle["model_str"])
+                if "model_str" in bundle
+                else bundle["model"]
+            )
             self.calibrator: dict[str, Any] = bundle["calibrator"]
             self.metadata: dict[str, Any] = bundle["metadata"]
-            hero_table = bundle["hero_zstats"]
-            global_table = bundle["global_zstats"]
+            hero_table = _normalize_table(bundle["hero_zstats"])
+            global_table = _normalize_table(bundle["global_zstats"])
         else:
             self.metadata = json.loads((path / "metadata.json").read_text())
             self.calibrator = json.loads((path / self.metadata["team_calibrator_file"]).read_text())
@@ -110,15 +124,17 @@ class LiveWinPredictor:
             except ImportError:
                 import joblib
 
-                bundle = joblib.load(path / "nw_free_predictor.joblib")
-                hero_table = bundle["hero_zstats"]
-                global_table = bundle["global_zstats"]
+                fallback_joblib = path / "nw_free_predictor_bundle.joblib"
+                if not fallback_joblib.exists():
+                    fallback_joblib = path / "nw_free_predictor.joblib"
+                bundle = joblib.load(fallback_joblib)
+                hero_table = _normalize_table(bundle["hero_zstats"])
+                global_table = _normalize_table(bundle["global_zstats"])
 
         self.feature_cols: list[str] = self.metadata["feature_cols"]
         self.z_base_cols: list[str] = self.metadata["z_base_cols"]
         self.self_ratio_cols: list[str] = self.metadata["self_ratio_cols"]
 
-        #index train-only z-score lookup tables for fast inference
         self._global_by_min, self._global_mins = self._index_global(global_table)
         self._hero_by_id = self._index_heroes(hero_table)
 
@@ -141,7 +157,7 @@ class LiveWinPredictor:
         ts_mins = table["ts_min"]
         n_obs = table["n_obs"]
         for i in range(len(hero_ids)):
-            #matches training rule: use hero bucket when n_obs >= 30
+            # matches training rule use hero bucket when n_obs >= 30
             if int(n_obs[i]) < 30:
                 continue
             hid = int(hero_ids[i])
@@ -173,7 +189,7 @@ class LiveWinPredictor:
         return lo_m + weight * (hi_m - lo_m), lo_s + weight * (hi_s - lo_s)
 
     def _lookup_zstats(self, hero_id: int | None, elapsed_min: float) -> tuple[np.ndarray, np.ndarray]:
-        # se hero-specific curve when elapsed_min is within hero's >=30-row coverage
+        # use hero-specific curve when elapsed_min is within hero's >=30
         if hero_id is not None and int(hero_id) in self._hero_by_id:
             hero_mins, hero_lookup = self._hero_by_id[int(hero_id)]
             if hero_mins[0] <= elapsed_min <= hero_mins[-1]:
@@ -198,60 +214,55 @@ class LiveWinPredictor:
             for name in FLOW_STATS
         }
 
-        #18 raw/flow stats to standardize
-        z_raw = np.array(
-            [
-                stats["boss_dmg"],
-                stats["neutral_dmg"],
-                stats["creep_dmg"],
-                stats["player_dmg"],
-                stats["dmg_taken"],
-                stats["deaths"],
-                stats["mitigated"],
-                stats["self_heal"],
-                stats["mate_heal"],
-                stats["mate_barrier"],
-                stats["self_barrier"],
-                stats["denies"],
-                deltas["boss_dmg"] / dt_min,
-                deltas["neutral_dmg"] / dt_min,
-                deltas["creep_dmg"] / dt_min,
-                deltas["player_dmg"] / dt_min,
-                deltas["dmg_taken"] / dt_min,
-                deltas["deaths"] / dt_min,
-            ],
-            dtype=np.float32,
-        )
+        # 18 raw/flow stats standardized in metadata["z_base_cols"] order
+        z_lookup = {
+            "boss_dmg": stats["boss_dmg"],
+            "neutral_dmg": stats["neutral_dmg"],
+            "creep_dmg": stats["creep_dmg"],
+            "player_dmg": stats["player_dmg"],
+            "dmg_taken": stats["dmg_taken"],
+            "deaths": stats["deaths"],
+            "mitigated": stats["mitigated"],
+            "self_heal": stats["self_heal"],
+            "mate_heal": stats["mate_heal"],
+            "mate_barrier": stats["mate_barrier"],
+            "self_barrier": stats["self_barrier"],
+            "denies": stats["denies"],
+            "boss_dmg_rate": deltas["boss_dmg"] / dt_min,
+            "neutral_dmg_rate": deltas["neutral_dmg"] / dt_min,
+            "creep_dmg_rate": deltas["creep_dmg"] / dt_min,
+            "player_dmg_rate": deltas["player_dmg"] / dt_min,
+            "dmg_taken_rate": deltas["dmg_taken"] / dt_min,
+            "deaths_rate": deltas["deaths"] / dt_min,
+        }
+        z_raw = np.array([z_lookup[col] for col in self.z_base_cols], dtype=np.float32)
 
         hero_id = row.get("hero_id")
         means, stds = self._lookup_zstats(int(hero_id) if hero_id is not None else None, elapsed_min)
         z_scores = np.clip((z_raw - means) / stds, -6.0, 6.0)
 
-        #15 single-player allocation and efficiency ratios
+        # 12 single-player allocation and efficiency ratios in metadata["self_ratio_cols"] order
         total_dmg = stats["player_dmg"] + stats["boss_dmg"] + stats["creep_dmg"] + stats["neutral_dmg"] + 1.0
         d_total_dmg = deltas["player_dmg"] + deltas["boss_dmg"] + deltas["creep_dmg"] + deltas["neutral_dmg"] + 1.0
 
-        ratios = np.array(
-            [
-                stats["boss_dmg"] / total_dmg,
-                stats["player_dmg"] / total_dmg,
-                stats["creep_dmg"] / total_dmg,
-                stats["neutral_dmg"] / total_dmg,
-                deltas["boss_dmg"] / d_total_dmg,
-                deltas["player_dmg"] / d_total_dmg,
-                deltas["creep_dmg"] / d_total_dmg,
-                deltas["neutral_dmg"] / d_total_dmg,
-                stats["shots_hit"] / (stats["shots_hit"] + stats["shots_missed"] + 1.0),
-                stats["hero_hits"] / (stats["shots_hit"] + 1.0),
-                stats["hero_crits"] / (stats["hero_hits"] + 1.0),
-                (stats["player_dmg"] + stats["boss_dmg"]) / (stats["dmg_taken"] + 1.0),
-                (deltas["player_dmg"] + deltas["boss_dmg"]) / (deltas["dmg_taken"] + 1.0),
-                (stats["self_heal"] + stats["mate_heal"] + stats["mate_barrier"] + stats["self_barrier"])
-                / (stats["dmg_taken"] + 1.0),
-                stats["mitigated"] / (stats["dmg_taken"] + stats["mitigated"] + 1.0),
-            ],
-            dtype=np.float32,
-        )
+        ratio_lookup = {
+            "boss_dmg_mix": stats["boss_dmg"] / total_dmg,
+            "player_dmg_mix": stats["player_dmg"] / total_dmg,
+            "creep_dmg_mix": stats["creep_dmg"] / total_dmg,
+            "neutral_dmg_mix": stats["neutral_dmg"] / total_dmg,
+            "d_boss_dmg_mix": deltas["boss_dmg"] / d_total_dmg,
+            "d_player_dmg_mix": deltas["player_dmg"] / d_total_dmg,
+            "d_creep_dmg_mix": deltas["creep_dmg"] / d_total_dmg,
+            "d_neutral_dmg_mix": deltas["neutral_dmg"] / d_total_dmg,
+            "dmg_trade_ratio": (stats["player_dmg"] + stats["boss_dmg"]) / (stats["dmg_taken"] + 1.0),
+            "d_dmg_trade_ratio": (deltas["player_dmg"] + deltas["boss_dmg"]) / (deltas["dmg_taken"] + 1.0),
+            "sustain_ratio": (
+                stats["self_heal"] + stats["mate_heal"] + stats["mate_barrier"] + stats["self_barrier"]
+            )
+            / (stats["dmg_taken"] + 1.0),
+            "mitigation_share": stats["mitigated"] / (stats["dmg_taken"] + stats["mitigated"] + 1.0),
+        }
+        ratios = np.array([ratio_lookup[col] for col in self.self_ratio_cols], dtype=np.float32)
 
         return np.concatenate(([np.float32(elapsed_min)], z_scores, ratios))
 
@@ -274,8 +285,7 @@ class LiveWinPredictor:
     ) -> dict[str, Any]:
         """scores a single 12-player timestamp snapshot.
 
-        if prev_players is omitted (e.g. manual ui sliders), recent flow rates
-        default to match-to-date averages so single-snapshot inputs still work.
+        if prev_players is omitted match-to-date averages
         """
         curr_rows = _to_records(players)
         if not curr_rows:
@@ -305,7 +315,7 @@ class LiveWinPredictor:
         margin_diff = t0_margin - t1_margin
         team0_prob = self._calibrate(margin_diff, elapsed_min)
 
-        #match-level feature drivers favoring team0 (+) vs team1 (-), excluding elapsed_min
+        # match-level feature drivers favoring team0 (+) vs team1 (-), excluding elapsed_min
         team_shap_diff = contribs[team0_mask, :-1].mean(axis=0) - contribs[~team0_mask, :-1].mean(axis=0)
         driver_pairs = [
             (name, float(val))
