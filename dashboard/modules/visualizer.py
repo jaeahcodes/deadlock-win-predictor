@@ -1,7 +1,8 @@
 import numpy as np 
-import matplotlib.pyplot as plt 
 import streamlit as st
-
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
 # creating functions for visualizing
 class deadlockVisualizer:
     def __init__(self, matchID = None):
@@ -30,26 +31,97 @@ class deadlockVisualizer:
         
         outcome = "Won" if winner == team else "Lost"
         
-        fig, ax = plt.subplots(figsize = (10,4))
-        
-        ax.plot(min, prob, marker='o', color='#1f77b4', linewidth=2.5, label = f'Team {team} Win Probability')
-        
-        ax.axhline(0.5, color='gray', linestyle='--', alpha=0.7)
-        
-        ax.fill_between(min, 0.5, prob, where=(np.array(prob) >= 0.5), interpolate = True, color='#1f77b4', alpha=0.15)
-        ax.fill_between(min, 0.5, prob, where=(np.array(prob) < 0.5), interpolate = True, color='#d62728', alpha=0.15)
-        
-        ax.set_title(f'Win Probability Curve — Match {matchID} (Actual Outcome: {outcome})', fontsize=13, fontweight='bold')
-        
-        ax.set_xlabel('Match Time (Minutes)', fontsize=11)
-        
-        ax.set_ylabel(f'{team} Win Probability', fontsize=11)
-        
-        ax.set_ylim(0, 1)
-        ax.grid(True, linestyle='--', alpha=0.5)
-        ax.legend()
-        
+        x = np.asarray(min, dtype=float)
+        y = np.asarray(prob, dtype=float)
+
+        fig = go.Figure()
+
+        def add_shading(x0, x1, y0, y1):
+
+            if y0 == 0.5 and y1 == 0.5:
+                return
+
+            color = (
+                "rgba(14, 94, 152, 0.25)"
+                if (y0 + y1) / 2 > 0.5
+                else "rgba(214, 39, 40, 0.25)"
+            )
+
+            fig.add_trace(go.Scatter(
+                x = [x0, x1, x1, x0],
+                y = [0.5, 0.5, y1, y0],
+                fill = "toself",
+                fillcolor = color,
+                line = dict(width = 0),
+                mode = "lines",
+                showlegend = False,
+                hoverinfo = "skip"
+            ))
+
+        # create shaded regions between consecutive observations
+        for i in range(len(x) - 1):
+
+            x0, x1 = x[i], x[i + 1]
+            y0, y1 = y[i], y[i + 1]
+
+            # check if probability crosses 50%
+            if (y0 - 0.5) * (y1 - 0.5) < 0:
+
+                # interpolate crossing point
+                cross_x = x0 + (
+                    (0.5 - y0) * (x1 - x0) / (y1 - y0)
+                )
+
+                # shade first segment
+                add_shading(x0, cross_x, y0, 0.5)
+
+                # shade second segment
+                add_shading(cross_x, x1, 0.5, y1)
+
+            else:
+                # no crossing
+                add_shading(x0, x1, y0, y1)
+
+        # probability line
+        fig.add_trace(go.Scatter(
+            x = x,
+            y = y,
+            mode = "lines+markers",
+            line = dict(color = "#222222", width = 1.5),
+            marker = dict(size = 6),
+            name = f"Team {team} Win Probability",
+            hovertemplate=(
+                "Time: %{x:.0f} min"
+                "<br> Win Probability: %{y:.2%}"
+                "<extra></extra>"
+            )
+        ))
+
+        # 50% reference line
+        fig.add_hline(
+            y = 0.5,
+            line_dash = "dash",
+            line_color = "gray",
+            opacity = 0.7
+        )
+
+        fig.update_layout(
+            title = f"Win Probability Curve — Match {matchID} (Actual Outcome: {outcome})",
+            xaxis_title = "Match Time (Minutes)",
+            yaxis_title = f"Team {team} Win Probability",
+            yaxis = dict(
+                range = [0, 1],
+                tickformat=".0%"
+            ),
+            template = "plotly_white",
+            height = 400,
+            hovermode = "x unified",
+            showlegend = False
+        )
+
         return fig
+
+
     
     # plots individual stats
     def plotPlayerStats(min, stat, stat_name):
@@ -68,12 +140,39 @@ class deadlockVisualizer:
             Plotted statistic over the course of a match, i.e. kills over time.
         """
         
-        fig, ax = plt.subplots(figsize = (6,3))
-        ax.plot(min, stat, marker='.', color='#1f77b4', linewidth=1.5)
-        ax.set_title(f'{stat_name} Over Match Duration', fontsize=12, fontweight='bold')
-        ax.set_xlabel('Match Time (Minutes)', fontsize=11)
-        ax.set_ylabel(f'{stat_name}', fontsize=11)
-        ax.grid(True, linestyle='--', alpha=0.5)
+        df = pd.DataFrame({
+        "Minutes": min,
+        stat_name: stat
+        })
+
+        fig = px.line(
+            df,
+            x = "Minutes",
+            y = stat_name,
+            markers = True,
+            title = f"{stat_name} Over Match Duration"
+        )
+
+        fig.update_traces(
+            line = dict(color = "#222222", width = 1.5),
+            marker = dict(size=5),
+            hovertemplate = (
+                "Time: %{x:.0f} min"
+                f"<br>{stat_name}: "+"%{y}<extra></extra>"
+            )
+        )
+
+        fig.update_layout(
+            xaxis_title = "Match Time (Minutes)",
+            yaxis_title = stat_name,
+            template = "plotly_white",
+            height = 300,
+            hovermode = "x unified"
+        )
+
+        fig.update_xaxes(showgrid = True, gridcolor = "rgba(128,128,128,0.2)")
+        fig.update_yaxes(showgrid = True, gridcolor = "rgba(128,128,128,0.2)")
+
         return fig
 
     # plots networth on a stacked graph over the course of a game
@@ -95,37 +194,116 @@ class deadlockVisualizer:
             Plotted net worth over the course of a match.
         """
         
-        fig, ax = plt.subplots(figsize = (10,6))
-        
-        # stacking gold sources for graph
         sources = [kills, laning, neutral, boss, treasure, denies]
-        labels = ["Players", "Laning", "Neutral", "Boss", "Treasure", "Denies"]
-        
-        # colors not final 
-        colors = ["#49a467", "#2e7360", "#2e7312", "#4c8f31", "#92d277","#8DDCDC"]
-        
-        ax.stackplot(
-            df[min],
-            [df[source] for source in sources],
-            labels = labels,
-            colors = colors,
-            alpha = 0.75
+
+        labels = ["Hero Kills", "Lane Creeps", "Neutrals (Jungle)", "Objectives", "Treasure", "Denies"]
+
+        colors = [
+            "#49a467", "#2e7360", "#2e7312",
+            "#4c8f31", "#92d277", "#8DDCDC"
+        ]
+
+        fig = go.Figure()
+
+        # stacked gold sources
+        for source, label, color in zip(sources, labels, colors):
+            fig.add_trace(go.Scatter(
+                x = df[min],
+                y = df[source],
+                mode = "lines",
+                name = label,
+                stackgroup = "positive",
+                line = dict(width = 0.5, color = color),
+                fillcolor=color,
+                hovertemplate=(
+                    "Time: %{x:.0f} min"
+                    f"<br>{label}: " + "%{y:,.0f} souls"
+                    "<extra></extra>"
+                )
+            ))
+
+        # gold lost below zero
+        fig.add_trace(go.Scatter(
+            x = df[min],
+            y =- df[gold_lost],
+            mode = "lines",
+            name = "Gold Lost",
+            stackgroup = "negative",
+            line = dict(width = 0.5, color = "#A51414"),
+            fillcolor = "rgba(165, 20, 20, 0.35)",
+            hovertemplate = (
+                "Time: %{x:.0f} min"
+                "<br>Gold Lost: %{customdata:,.0f} souls"
+                "<extra></extra>"
+            ),
+            customdata = df[gold_lost]
+        ))
+
+        # total net worth
+        fig.add_trace(go.Scatter(
+            x = df[min],
+            y = df[networth],
+            mode = "lines",
+            name = "Total Net Worth",
+            line = dict(color = "#222222", width = 2),
+            hovertemplate = (
+                "Time: %{x:.0f} min"
+                "<br>Net Worth: %{y:,.0f} souls"
+                "<extra></extra>"
+            )
+        ))
+
+        fig.update_layout(
+            title = "Net Worth and Sources over Match Duration",
+            xaxis_title = "Match Time (Minutes)",
+            yaxis_title = "Souls",
+            template = "plotly_white",
+            height = 500,
+            hovermode = "x unified",
+            legend = dict(
+                orientation = "h",
+                yanchor = "bottom",
+                y=1.02,
+                xanchor = "left",
+                x = 0
+            )
         )
-        # plot lost gold (souls) in the negative
-        ax.stackplot(df[min], df[gold_lost], labels = ["Gold Lost"], colors = ["#A51414"] )
-        
-        ax.plot(
-            df[min],
-            df[networth],
-            color = "#222222",
-            linewidth = 1.5,
-            label = "Total Net Worth"
+
+        fig.update_xaxes(showgrid = True, gridcolor = "lightgray")
+        fig.update_yaxes(
+            showgrid = True,
+            gridcolor = "lightgray",
+            zeroline = True,
+            zerolinecolor = "gray"
         )
-        
-        ax.set_title("Net Worth and Sources over Match Duration", fontsize = 12, fontweight='bold')
-        ax.set_xlabel('Match Time (Minutes)', fontsize = 11)
-        ax.set_ylabel("Souls / Gold", fontsize = 11)
-        ax.grid(True, linestyle = ':', alpha=0.4)
-        ax.legend(loc = "upper left")
+
         return fig
         
+        
+    def plotSHAP(df):
+        fig = px.bar(
+        df,
+        x = "Contribution",
+        y = "Feature",
+        orientation = "h",
+        color = "Impact",
+        color_discrete_map = {
+            "Positive": "#4c8f31",
+            "Negative": "#A51414"
+        }
+        )
+
+        fig.update_layout(
+            title = "Player SHAP Contributions",
+            xaxis_title = "Contribution to Predicted Win Probability",
+            yaxis_title = None,
+            xaxis = dict(
+                zeroline = True,
+                zerolinewidth = 2,
+                zerolinecolor = "gray"
+            ),
+            showlegend = False,
+            height = 400
+        )
+
+        return fig
