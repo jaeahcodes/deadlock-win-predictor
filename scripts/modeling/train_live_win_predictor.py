@@ -18,19 +18,20 @@ Z_BASE_COLS = [
     "creep_dmg",
     "player_dmg",
     "dmg_taken",
-    "deaths",
-    "mitigated",
-    "self_heal",
+    "mitigated_per_death",
+    "self_heal_per_death",
     "mate_heal",
     "mate_barrier",
-    "self_barrier",
+    "self_barrier_per_death",
     "denies",
     "boss_dmg_rate",
     "neutral_dmg_rate",
     "creep_dmg_rate",
     "player_dmg_rate",
     "dmg_taken_rate",
-    "deaths_rate",
+    "mitigated_per_death_rate",
+    "self_heal_per_death_rate",
+    "self_barrier_per_death_rate",
 ]
 
 # pure single-player allocation and efficiency ratios
@@ -49,7 +50,7 @@ SELF_RATIO_COLS = [
     "mitigation_share",
 ]
 
-# 31 nw_free features: elapsed_min + 18 hero-time z-scores + 12 self ratios
+# 32 nw_free features: elapsed_min + 19 hero-time z-scores + 12 self ratios
 FEATURE_COLS = ["elapsed_min"] + [f"{col}_z" for col in Z_BASE_COLS] + SELF_RATIO_COLS
 
 
@@ -137,7 +138,7 @@ def prepare_feature_cache(
     conn.execute(f"SET memory_limit = '{memory_limit}';")
     conn.execute(f"SET temp_directory = '{tmp_dir_sql}';")
 
-    # 1. dedup, compute per-player flow rates and self ratios across every non-final 6v6 tick
+    # 1. dedup, compute per-player flow rates, per-death survivability, and self ratios across every non-final 6v6 tick
     conn.execute(f"""
         CREATE TABLE base_features AS
         WITH dedup AS (
@@ -188,7 +189,10 @@ def prepare_feature_cache(
                 GREATEST(0.0::FLOAT, creep_dmg - COALESCE(LAG(creep_dmg) OVER w, 0.0::FLOAT)) AS d_creep_dmg,
                 GREATEST(0.0::FLOAT, player_dmg - COALESCE(LAG(player_dmg) OVER w, 0.0::FLOAT)) AS d_player_dmg,
                 GREATEST(0.0::FLOAT, dmg_taken - COALESCE(LAG(dmg_taken) OVER w, 0.0::FLOAT)) AS d_dmg_taken,
-                GREATEST(0.0::FLOAT, deaths - COALESCE(LAG(deaths) OVER w, 0.0::FLOAT)) AS d_deaths
+                GREATEST(0.0::FLOAT, deaths - COALESCE(LAG(deaths) OVER w, 0.0::FLOAT)) AS d_deaths,
+                GREATEST(0.0::FLOAT, mitigated - COALESCE(LAG(mitigated) OVER w, 0.0::FLOAT)) AS d_mitigated,
+                GREATEST(0.0::FLOAT, self_heal - COALESCE(LAG(self_heal) OVER w, 0.0::FLOAT)) AS d_self_heal,
+                GREATEST(0.0::FLOAT, self_barrier - COALESCE(LAG(self_barrier) OVER w, 0.0::FLOAT)) AS d_self_barrier
             FROM dedup
             WINDOW w AS (PARTITION BY match_id, team, player_slot ORDER BY stat_time_stamp_s)
         ),
@@ -214,14 +218,20 @@ def prepare_feature_cache(
             END::TINYINT AS split_id,
             CAST(team = 'Team0' AS TINYINT) AS is_team0,
             CAST(team = winning_team AS TINYINT) AS player_won,
-            boss_dmg, neutral_dmg, creep_dmg, player_dmg, dmg_taken, deaths,
-            mitigated, self_heal, mate_heal, mate_barrier, self_barrier, denies,
+            boss_dmg, neutral_dmg, creep_dmg, player_dmg, dmg_taken,
+            (mitigated / (deaths + 1.0::FLOAT))::FLOAT AS mitigated_per_death,
+            (self_heal / (deaths + 1.0::FLOAT))::FLOAT AS self_heal_per_death,
+            mate_heal, mate_barrier,
+            (self_barrier / (deaths + 1.0::FLOAT))::FLOAT AS self_barrier_per_death,
+            denies,
             (d_boss_dmg / dt_min)::FLOAT AS boss_dmg_rate,
             (d_neutral_dmg / dt_min)::FLOAT AS neutral_dmg_rate,
             (d_creep_dmg / dt_min)::FLOAT AS creep_dmg_rate,
             (d_player_dmg / dt_min)::FLOAT AS player_dmg_rate,
             (d_dmg_taken / dt_min)::FLOAT AS dmg_taken_rate,
-            (d_deaths / dt_min)::FLOAT AS deaths_rate,
+            ((d_mitigated / dt_min) / (d_deaths + 1.0::FLOAT))::FLOAT AS mitigated_per_death_rate,
+            ((d_self_heal / dt_min) / (d_deaths + 1.0::FLOAT))::FLOAT AS self_heal_per_death_rate,
+            ((d_self_barrier / dt_min) / (d_deaths + 1.0::FLOAT))::FLOAT AS self_barrier_per_death_rate,
             (boss_dmg / (player_dmg + boss_dmg + creep_dmg + neutral_dmg + 1.0::FLOAT))::FLOAT AS boss_dmg_mix,
             (player_dmg / (player_dmg + boss_dmg + creep_dmg + neutral_dmg + 1.0::FLOAT))::FLOAT AS player_dmg_mix,
             (creep_dmg / (player_dmg + boss_dmg + creep_dmg + neutral_dmg + 1.0::FLOAT))::FLOAT AS creep_dmg_mix,
@@ -230,8 +240,8 @@ def prepare_feature_cache(
             (d_player_dmg / (d_player_dmg + d_boss_dmg + d_creep_dmg + d_neutral_dmg + 1.0::FLOAT))::FLOAT AS d_player_dmg_mix,
             (d_creep_dmg / (d_player_dmg + d_boss_dmg + d_creep_dmg + d_neutral_dmg + 1.0::FLOAT))::FLOAT AS d_creep_dmg_mix,
             (d_neutral_dmg / (d_player_dmg + d_boss_dmg + d_creep_dmg + d_neutral_dmg + 1.0::FLOAT))::FLOAT AS d_neutral_dmg_mix,
-            ((player_dmg + boss_dmg) / (dmg_taken + 1.0::FLOAT))::FLOAT AS dmg_trade_ratio,
-            ((d_player_dmg + d_boss_dmg) / (d_dmg_taken + 1.0::FLOAT))::FLOAT AS d_dmg_trade_ratio,
+            (player_dmg / ((dmg_taken + 1.0::FLOAT) * (deaths + 1.0::FLOAT)))::FLOAT AS dmg_trade_ratio,
+            (d_player_dmg / ((d_dmg_taken + 1.0::FLOAT) * (d_deaths + 1.0::FLOAT)))::FLOAT AS d_dmg_trade_ratio,
             ((self_heal + mate_heal + mate_barrier + self_barrier) / (dmg_taken + 1.0::FLOAT))::FLOAT AS sustain_ratio,
             (mitigated / (dmg_taken + mitigated + 1.0::FLOAT))::FLOAT AS mitigation_share
         FROM non_final
@@ -549,6 +559,9 @@ def main() -> None:
     parser.add_argument("--memory-limit", type=str, default="6GB")
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--num-boost-round", type=int, default=1500)
+    parser.add_argument("--learning-rate", type=float, default=0.04)
+    parser.add_argument("--num-leaves", type=int, default=63)
+    parser.add_argument("--min-data-in-leaf", type=int, default=1000)
     parser.add_argument("--rebuild-cache", action="store_true")
     args = parser.parse_args()
 
@@ -594,9 +607,9 @@ def main() -> None:
     params = {
         "objective": "binary",  # standard for win outcomes
         "metric": "binary_logloss",
-        "learning_rate": 0.04,
-        "num_leaves": 63,  # elapsed_min splitting benefits from extra interaction depth
-        "min_data_in_leaf": 1000,  # large sample allows us to be more demanding of repeatable patterns
+        "learning_rate": args.learning_rate,
+        "num_leaves": args.num_leaves,  # elapsed_min splitting benefits from extra interaction depth
+        "min_data_in_leaf": args.min_data_in_leaf,  # large sample allows us to be more demanding of repeatable patterns
         "feature_fraction": 0.8,  # lots of overlap in features so column subsampling limits correlated splits
         "bagging_fraction": 0.8,
         "bagging_freq": 1,
@@ -666,6 +679,14 @@ def main() -> None:
         "ticks_per_train_match": int(args.ticks_per_train_match),
         "train_row_count": int(train_row_count),
         "train_match_count": int(train_match_count),
+        "hyperparams": {
+            "learning_rate": float(args.learning_rate),
+            "num_leaves": int(args.num_leaves),
+            "min_data_in_leaf": int(args.min_data_in_leaf),
+            "feature_fraction": float(params["feature_fraction"]),
+            "bagging_fraction": float(params["bagging_fraction"]),
+            "lambda_l2": float(params["lambda_l2"]),
+        },
     }
     (args.output_dir / "metadata.json").write_text(json.dumps(metadata, indent=2))
 
