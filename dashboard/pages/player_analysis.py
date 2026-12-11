@@ -8,6 +8,8 @@ import os
 import time
 import glob
 import polars as pl
+import json
+import plotly.express as px
 
 # Import custom models, this allows for easier and cleaner use of streamlit dashboard,
 # alongside better maintenance and readability.
@@ -136,7 +138,7 @@ defaults = {
     "matches": None,
     "playerInfo": None,
     "predictions": None,
-    "predicted_match": None
+    "predicted_player": None
 }
 
 for key, value in defaults.items():
@@ -268,68 +270,113 @@ if st.session_state.match_id is not None:
                 
 # logic which runs after match is selected, performs graphing and information lookup
 if (
-    st.session_state.playerInfo is not None 
-    and not st.session_state.playerInfo.empty):
-    
-    
-    if (st.session_state.predictions is None
-    or st.session_state.predicted_match != st.session_state.match_id
+    st.session_state.playerInfo is not None
+    and not st.session_state.playerInfo.empty
+):
+
+    current_player = (
+        st.session_state.match_id,
+        st.session_state.hero_id,
+        st.session_state.team_id
+    )
+
+    if (
+        st.session_state.predictions is None
+        or st.session_state.predicted_player != current_player
     ):
-        
-        st.session_state.predicted_match = st.session_state.match_id
-        st.session_state.predictions = None
-        
-        match_tick_diffs = load_prediction_data(st.session_state.match_id, max_files = 50)
-        
-        selected_ticks = match_tick_diffs.filter(
-        pl.col("match_id") == st.session_state.match_id
+
+        st.session_state.predictions = winPredictor.predictSelectedMatch(
+            st.session_state.match_id,
+            player_team=st.session_state.team_id,
+            player_hero=st.session_state.hero_id
         )
-        
-        predictions = winPredictor.predictSelectedMatch(
-            match_tick_diffs = match_tick_diffs,
-            match_id = st.session_state.match_id,
-            player_team = "Team0"
+
+        st.session_state.predicted_player = current_player
+
+    predictions = st.session_state.predictions
+
+    if predictions is None or predictions.is_empty():
+        st.warning("Not enough historical data to generate predictions.")
+
+    else:
+        # Convert to pandas only for plotting
+        plot_df = predictions.to_pandas()
+
+        minutes = plot_df["stat_time_stamp_s"] / 60
+        prob = plot_df["player_win_prob"]
+
+        team = st.session_state.team_id
+        winner = plot_df["winning_team"].iloc[0]
+
+        fig = deadlockVisualizer.plotWinChance(
+            matchID = st.session_state.match_id,
+            prob = prob,
+            min = minutes,
+            team = team,
+            winner = winner
         )
+
+        st.plotly_chart(fig)
+
+        # Timestamp selection
+        timestamp_labels = {
+            row["stat_time_stamp_s"]: f'{row["elapsed_min"]:.0f} min'
+            for row in predictions.iter_rows(named=True)
+        }
+
+        timestamps = list(timestamp_labels.keys())
+
+        selected_timestamp = st.select_slider(
+            "Select a timestamp to view SHAP contributions to your team's win probability",
+            options=timestamps,
+            format_func=lambda ts: timestamp_labels[ts]
+        )
+
+        # get prediction at selected timestamp
+        selected_row = (
+            predictions
+            .filter(pl.col("stat_time_stamp_s") == selected_timestamp)
+            .row(0, named=True)
+        )
+
+        # display selected timestamp
+        st.subheader(
+            f"Player Impact at {selected_row['elapsed_min']:.0f} minutes"
+        )
+
+        # extract SHAP contributions
+        drivers = json.loads(selected_row["player_top_drivers"])
+
+        driver_df = pd.DataFrame([
+            {
+                "Feature": driver["feature"],
+                "Contribution": float(driver["contribution"])
+            }
+            for driver in drivers
+        ])
+
+        driver_df["Impact"] = driver_df["Contribution"].apply(
+            lambda x: "Positive" if x >= 0 else "Negative"
+        )
+
+        driver_df = driver_df.sort_values(
+            "Contribution",
+            key=abs,
+            ascending=True
+        )
+
+        # diverging horizontal bar chart
+
+        shapfig = deadlockVisualizer.plotSHAP(driver_df)
+
+        st.plotly_chart(shapfig, use_container_width=True)
 
         st.session_state.predictions = predictions
-        
-    predictions = st.session_state.predictions
-    if predictions.is_empty():
-        st.warning("Not enough historical data to generate predictions.")
-            
-    else:
-            predictions = predictions.to_pandas()
-
-            minutes = predictions["stat_time_stamp_s"] / 60
-
-            if st.session_state.team_id == "Team0":
-                prob = predictions["player_win_prob"]
-            else:
-                prob = 1 - predictions["player_win_prob"]
-
-            team = st.session_state.team_id
-            winner = predictions["winning_team"].iloc[0]
-
-            fig = deadlockVisualizer.plotWinChance(
-                matchID = st.session_state.match_id,
-                prob = prob,
-                min = minutes,
-                team = team,
-                winner = winner
-            )
-
-            st.pyplot(fig)
-    match_info = st.session_state.playerInfo        
+        st.session_state.predicted_player = current_player
     
-    # Use progress style bars for impact based on HLTV https://www.hltv.org/stats/players/21167/donk?csVersion=CS2
-    # replace with normalized scores when able to be calculated
-    score = 75
-    st.progress(score, text=f"Test1: {score}/100")
-    st.progress(score, text=f"Test2: {score}/100")
-    st.progress(score, text=f"Test3: {score}/100")
-    st.progress(score, text=f"Test4: {score}/100")
-    
+    match_info = st.session_state.playerInfo
     # graphs for statistics
+
     graphCol1, graphCol2, graphCol3 = st.columns(3)
     
     graphStats = ["player_kills", "player_deaths", "player_assists"]
@@ -342,11 +389,11 @@ if (
         fig = makeGraph(match_info, stats, name)
         
         with col:
-            st.pyplot(fig)
+            st.plotly_chart(fig)
     
     # graph overall networth during match
     networthGraph = deadlockVisualizer.plotNetworth(match_info)
-    st.pyplot(networthGraph)
+    st.plotly_chart(networthGraph)
     
         
 # conditional format for when a player has no info selected
