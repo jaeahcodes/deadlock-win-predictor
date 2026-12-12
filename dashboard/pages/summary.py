@@ -13,10 +13,6 @@ st.markdown(
     unsafe_allow_html = True
 )
 
-st.set_page_config(
-    page_title="Deadlock Match Analysis",
-    layout="wide"
-)
 
 # creating page resembling poster symposium style presentation for our results
 st.title("Predicting Deadlock Match Outcomes", text_alignment = "center")
@@ -87,15 +83,15 @@ with method2:
         fig1, fig2, fig3 = st.columns(3)
         
         with fig1:
-            st.image("", use_container_width = True)
+            st.info("Figure placeholder")
             st.caption("Figure 1 explanation")
         
         with fig2:
-            st.image("", use_container_width = True)
+            st.info("Figure placeholder")
             st.caption("Figure 2 explanation")
         
         with fig3:
-            st.image("", use_container_width = True)
+            st.info("Figure placeholder")
             st.caption("Figure 3 explanation")
     
 with method3:
