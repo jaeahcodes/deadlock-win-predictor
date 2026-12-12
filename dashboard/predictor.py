@@ -21,7 +21,17 @@ RAW_STAT_ALIASES = {
     "player_denies": "denies",
 }
 
-FLOW_STATS = ("boss_dmg", "neutral_dmg", "creep_dmg", "player_dmg", "dmg_taken", "deaths")
+FLOW_STATS = (
+    "boss_dmg",
+    "neutral_dmg",
+    "creep_dmg",
+    "player_dmg",
+    "dmg_taken",
+    "deaths",
+    "mitigated",
+    "self_heal",
+    "self_barrier",
+)
 
 
 def _sigmoid(logits: np.ndarray | float) -> np.ndarray | float:
@@ -29,7 +39,6 @@ def _sigmoid(logits: np.ndarray | float) -> np.ndarray | float:
 
 
 def _to_records(rows: Any) -> list[dict[str, Any]]:
-    # accepts polars dataframe, pandas dataframe, or list of dicts
     if isinstance(rows, list):
         return rows
     if hasattr(rows, "to_dicts"):
@@ -134,6 +143,7 @@ class LiveWinPredictor:
         self.feature_cols: list[str] = self.metadata["feature_cols"]
         self.z_base_cols: list[str] = self.metadata["z_base_cols"]
         self.self_ratio_cols: list[str] = self.metadata["self_ratio_cols"]
+        self._death_adjusted: bool = "mitigated_per_death" in self.z_base_cols
 
         self._global_by_min, self._global_mins = self._index_global(global_table)
         self._hero_by_id = self._index_heroes(hero_table)
@@ -157,7 +167,6 @@ class LiveWinPredictor:
         ts_mins = table["ts_min"]
         n_obs = table["n_obs"]
         for i in range(len(hero_ids)):
-            # matches training rule use hero bucket when n_obs >= 30
             if int(n_obs[i]) < 30:
                 continue
             hid = int(hero_ids[i])
@@ -189,7 +198,6 @@ class LiveWinPredictor:
         return lo_m + weight * (hi_m - lo_m), lo_s + weight * (hi_s - lo_s)
 
     def _lookup_zstats(self, hero_id: int | None, elapsed_min: float) -> tuple[np.ndarray, np.ndarray]:
-        # use hero-specific curve when elapsed_min is within hero's >=30
         if hero_id is not None and int(hero_id) in self._hero_by_id:
             hero_mins, hero_lookup = self._hero_by_id[int(hero_id)]
             if hero_mins[0] <= elapsed_min <= hero_mins[-1]:
@@ -214,7 +222,9 @@ class LiveWinPredictor:
             for name in FLOW_STATS
         }
 
-        # 18 raw/flow stats standardized in metadata["z_base_cols"] order
+        deaths_denom = stats["deaths"] + 1.0
+        d_deaths_denom = deltas["deaths"] + 1.0
+
         z_lookup = {
             "boss_dmg": stats["boss_dmg"],
             "neutral_dmg": stats["neutral_dmg"],
@@ -228,12 +238,18 @@ class LiveWinPredictor:
             "mate_barrier": stats["mate_barrier"],
             "self_barrier": stats["self_barrier"],
             "denies": stats["denies"],
+            "mitigated_per_death": stats["mitigated"] / deaths_denom,
+            "self_heal_per_death": stats["self_heal"] / deaths_denom,
+            "self_barrier_per_death": stats["self_barrier"] / deaths_denom,
             "boss_dmg_rate": deltas["boss_dmg"] / dt_min,
             "neutral_dmg_rate": deltas["neutral_dmg"] / dt_min,
             "creep_dmg_rate": deltas["creep_dmg"] / dt_min,
             "player_dmg_rate": deltas["player_dmg"] / dt_min,
             "dmg_taken_rate": deltas["dmg_taken"] / dt_min,
             "deaths_rate": deltas["deaths"] / dt_min,
+            "mitigated_per_death_rate": (deltas["mitigated"] / dt_min) / d_deaths_denom,
+            "self_heal_per_death_rate": (deltas["self_heal"] / dt_min) / d_deaths_denom,
+            "self_barrier_per_death_rate": (deltas["self_barrier"] / dt_min) / d_deaths_denom,
         }
         z_raw = np.array([z_lookup[col] for col in self.z_base_cols], dtype=np.float32)
 
@@ -241,9 +257,15 @@ class LiveWinPredictor:
         means, stds = self._lookup_zstats(int(hero_id) if hero_id is not None else None, elapsed_min)
         z_scores = np.clip((z_raw - means) / stds, -6.0, 6.0)
 
-        # 12 single-player allocation and efficiency ratios in metadata["self_ratio_cols"] order
         total_dmg = stats["player_dmg"] + stats["boss_dmg"] + stats["creep_dmg"] + stats["neutral_dmg"] + 1.0
         d_total_dmg = deltas["player_dmg"] + deltas["boss_dmg"] + deltas["creep_dmg"] + deltas["neutral_dmg"] + 1.0
+
+        if self._death_adjusted:
+            dmg_trade_ratio = stats["player_dmg"] / ((stats["dmg_taken"] + 1.0) * deaths_denom)
+            d_dmg_trade_ratio = deltas["player_dmg"] / ((deltas["dmg_taken"] + 1.0) * d_deaths_denom)
+        else:
+            dmg_trade_ratio = (stats["player_dmg"] + stats["boss_dmg"]) / (stats["dmg_taken"] + 1.0)
+            d_dmg_trade_ratio = (deltas["player_dmg"] + deltas["boss_dmg"]) / (deltas["dmg_taken"] + 1.0)
 
         ratio_lookup = {
             "boss_dmg_mix": stats["boss_dmg"] / total_dmg,
@@ -254,8 +276,8 @@ class LiveWinPredictor:
             "d_player_dmg_mix": deltas["player_dmg"] / d_total_dmg,
             "d_creep_dmg_mix": deltas["creep_dmg"] / d_total_dmg,
             "d_neutral_dmg_mix": deltas["neutral_dmg"] / d_total_dmg,
-            "dmg_trade_ratio": (stats["player_dmg"] + stats["boss_dmg"]) / (stats["dmg_taken"] + 1.0),
-            "d_dmg_trade_ratio": (deltas["player_dmg"] + deltas["boss_dmg"]) / (deltas["dmg_taken"] + 1.0),
+            "dmg_trade_ratio": dmg_trade_ratio,
+            "d_dmg_trade_ratio": d_dmg_trade_ratio,
             "sustain_ratio": (
                 stats["self_heal"] + stats["mate_heal"] + stats["mate_barrier"] + stats["self_barrier"]
             )
@@ -285,7 +307,8 @@ class LiveWinPredictor:
     ) -> dict[str, Any]:
         """scores a single 12-player timestamp snapshot.
 
-        if prev_players is omitted match-to-date averages
+        if prev_players is omitted (e.g. manual ui sliders), recent flow rates
+        default to match-to-date averages so single-snapshot inputs still work.
         """
         curr_rows = _to_records(players)
         if not curr_rows:
@@ -315,7 +338,6 @@ class LiveWinPredictor:
         margin_diff = t0_margin - t1_margin
         team0_prob = self._calibrate(margin_diff, elapsed_min)
 
-        # match-level feature drivers favoring team0 (+) vs team1 (-), excluding elapsed_min
         team_shap_diff = contribs[team0_mask, :-1].mean(axis=0) - contribs[~team0_mask, :-1].mean(axis=0)
         driver_pairs = [
             (name, float(val))

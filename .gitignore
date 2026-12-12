@@ -1,1 +1,13 @@
 .DS_Store
+
+# SSH keys
+capstonekey
+capstonekey.pub
+
+# Local datasets & caches
+data/
+matches_cache/
+reports/
+heroes_cache.json
+__pycache__/
+*.pyc

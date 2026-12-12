@@ -107,7 +107,12 @@ def prepare_feature_cache(
     memory_limit: str,
     threads: int,
     max_files: int | None,
+    death_smooth: float = 1.0,
 ) -> None:
+    if death_smooth <= 0:
+        raise ValueError("death_smooth must be positive")
+    death_smooth_val = float(death_smooth)
+
     files = sorted(data_dir.glob("*.parquet"))
     if not files:
         raise FileNotFoundError(f"No parquet files found in {data_dir}")
@@ -130,7 +135,7 @@ def prepare_feature_cache(
     tmp_dir_sql = duckdb_tmp.as_posix().replace("'", "''")
 
     prep_start_time = time.perf_counter()
-    print(f"[0.0s] prepping {len(files)} parquet files in duckdb...")
+    print(f"[0.0s] prepping {len(files)} parquet files in duckdb (death_smooth={death_smooth_val})...")
 
     conn = duckdb.connect(str(db_path))
     conn.execute(f"SET threads = {threads};")
@@ -219,19 +224,19 @@ def prepare_feature_cache(
             CAST(team = 'Team0' AS TINYINT) AS is_team0,
             CAST(team = winning_team AS TINYINT) AS player_won,
             boss_dmg, neutral_dmg, creep_dmg, player_dmg, dmg_taken,
-            (mitigated / (deaths + 1.0::FLOAT))::FLOAT AS mitigated_per_death,
-            (self_heal / (deaths + 1.0::FLOAT))::FLOAT AS self_heal_per_death,
+            (mitigated / (deaths + {death_smooth_val}::FLOAT))::FLOAT AS mitigated_per_death,
+            (self_heal / (deaths + {death_smooth_val}::FLOAT))::FLOAT AS self_heal_per_death,
             mate_heal, mate_barrier,
-            (self_barrier / (deaths + 1.0::FLOAT))::FLOAT AS self_barrier_per_death,
+            (self_barrier / (deaths + {death_smooth_val}::FLOAT))::FLOAT AS self_barrier_per_death,
             denies,
             (d_boss_dmg / dt_min)::FLOAT AS boss_dmg_rate,
             (d_neutral_dmg / dt_min)::FLOAT AS neutral_dmg_rate,
             (d_creep_dmg / dt_min)::FLOAT AS creep_dmg_rate,
             (d_player_dmg / dt_min)::FLOAT AS player_dmg_rate,
             (d_dmg_taken / dt_min)::FLOAT AS dmg_taken_rate,
-            ((d_mitigated / dt_min) / (d_deaths + 1.0::FLOAT))::FLOAT AS mitigated_per_death_rate,
-            ((d_self_heal / dt_min) / (d_deaths + 1.0::FLOAT))::FLOAT AS self_heal_per_death_rate,
-            ((d_self_barrier / dt_min) / (d_deaths + 1.0::FLOAT))::FLOAT AS self_barrier_per_death_rate,
+            ((d_mitigated / dt_min) / (d_deaths + {death_smooth_val}::FLOAT))::FLOAT AS mitigated_per_death_rate,
+            ((d_self_heal / dt_min) / (d_deaths + {death_smooth_val}::FLOAT))::FLOAT AS self_heal_per_death_rate,
+            ((d_self_barrier / dt_min) / (d_deaths + {death_smooth_val}::FLOAT))::FLOAT AS self_barrier_per_death_rate,
             (boss_dmg / (player_dmg + boss_dmg + creep_dmg + neutral_dmg + 1.0::FLOAT))::FLOAT AS boss_dmg_mix,
             (player_dmg / (player_dmg + boss_dmg + creep_dmg + neutral_dmg + 1.0::FLOAT))::FLOAT AS player_dmg_mix,
             (creep_dmg / (player_dmg + boss_dmg + creep_dmg + neutral_dmg + 1.0::FLOAT))::FLOAT AS creep_dmg_mix,
@@ -240,8 +245,8 @@ def prepare_feature_cache(
             (d_player_dmg / (d_player_dmg + d_boss_dmg + d_creep_dmg + d_neutral_dmg + 1.0::FLOAT))::FLOAT AS d_player_dmg_mix,
             (d_creep_dmg / (d_player_dmg + d_boss_dmg + d_creep_dmg + d_neutral_dmg + 1.0::FLOAT))::FLOAT AS d_creep_dmg_mix,
             (d_neutral_dmg / (d_player_dmg + d_boss_dmg + d_creep_dmg + d_neutral_dmg + 1.0::FLOAT))::FLOAT AS d_neutral_dmg_mix,
-            (player_dmg / ((dmg_taken + 1.0::FLOAT) * (deaths + 1.0::FLOAT)))::FLOAT AS dmg_trade_ratio,
-            (d_player_dmg / ((d_dmg_taken + 1.0::FLOAT) * (d_deaths + 1.0::FLOAT)))::FLOAT AS d_dmg_trade_ratio,
+            (player_dmg / ((dmg_taken + 1.0::FLOAT) * (deaths + {death_smooth_val}::FLOAT)))::FLOAT AS dmg_trade_ratio,
+            (d_player_dmg / ((d_dmg_taken + 1.0::FLOAT) * (d_deaths + {death_smooth_val}::FLOAT)))::FLOAT AS d_dmg_trade_ratio,
             ((self_heal + mate_heal + mate_barrier + self_barrier) / (dmg_taken + 1.0::FLOAT))::FLOAT AS sustain_ratio,
             (mitigated / (dmg_taken + mitigated + 1.0::FLOAT))::FLOAT AS mitigation_share
         FROM non_final
@@ -562,6 +567,7 @@ def main() -> None:
     parser.add_argument("--learning-rate", type=float, default=0.04)
     parser.add_argument("--num-leaves", type=int, default=63)
     parser.add_argument("--min-data-in-leaf", type=int, default=1000)
+    parser.add_argument("--death-smooth", type=float, default=1.0)
     parser.add_argument("--rebuild-cache", action="store_true")
     args = parser.parse_args()
 
@@ -580,6 +586,7 @@ def main() -> None:
             memory_limit=args.memory_limit,
             threads=args.threads,
             max_files=args.max_files,
+            death_smooth=args.death_smooth,
         )
     else:
         print(f"using existing cache in {args.cache_dir}")
@@ -675,6 +682,7 @@ def main() -> None:
         "feature_cols": FEATURE_COLS,
         "z_base_cols": Z_BASE_COLS,
         "self_ratio_cols": SELF_RATIO_COLS,
+        "death_smooth": float(args.death_smooth),
         "best_iteration": int(model.best_iteration),
         "ticks_per_train_match": int(args.ticks_per_train_match),
         "train_row_count": int(train_row_count),
