@@ -1,122 +1,30 @@
 import streamlit as st
 import numpy as np
-import matplotlib.pyplot as plt
 import pandas as pd
-import requests
-import duckdb
-import os
 import time
-import glob
-import polars as pl
 import json
 import plotly.express as px
 
 # Import custom models, this allows for easier and cleaner use of streamlit dashboard,
 # alongside better maintenance and readability.
 from modules.visualizer import deadlockVisualizer
-from modules.matchsearch import matchSearcher
+from modules import matchsearch
 from modules import winPredictor
 
 
-# connect to database
-@st.cache_resource
-def load_database():
-
-    con = duckdb.connect()
-
-    con.execute("SET threads = 2;")
-    con.execute("SET memory_limit = '4GB';")
-    con.execute("SET preserve_insertion_order = false;")
-
-    con.execute("""
-        CREATE VIEW match_player AS
-        SELECT *
-        FROM read_parquet(
-            'clean_player_ticks_parquet/*.parquet',
-            union_by_name = true
-        )
-    """)
-
-    return con
-
-con = load_database()
-
-@st.cache_data
-def load_prediction_data(match_id, max_files = 50):
-
-    searcher = matchSearcher(
-        con = con,
-        matchID = match_id
-    )
-    timestamps = searcher.getMatchTimestamps(data = "match_player")
-    
-    files = glob.glob("clean_player_ticks_parquet/*.parquet")
-    
-    selected_match_files = []
-
-    for file in glob.glob("clean_player_ticks_parquet/*.parquet"):
-        found = pl.scan_parquet(file).filter(
-            pl.col("match_id") == match_id
-        ).select("match_id").limit(1).collect()
-
-        if not found.is_empty():
-            selected_match_files.append(file)
-
-    print("Files containing selected match:", selected_match_files)
-
-    if max_files is not None and len(files) > max_files:
-        files = files[:max_files]
-
-    files = list(set(files + selected_match_files))
-    
-    # aggregate player statistics into team totals
-    team_tick_totals = winPredictor.load_team_tick_totals(
-        files,
-        timestamps=timestamps
-    )
-
-    team_tick_features = winPredictor.add_team_features(team_tick_totals)
-
-    match_tick_diffs, n_matches = winPredictor.pivot_and_diff_teams(
-        team_tick_features
-    )
-
-    return match_tick_diffs
-
-# function to matches based on modules created by matchsearch
+# function to pull match roster via live Deadlock API
 def get_player_matches(match_id):
-    
-    searcher = matchSearcher(
-        con = con,
-        matchID = match_id
-    )
+    info = matchsearch.fetch_match_metadata(match_id)
+    return matchsearch.get_match_roster(info) if info else pd.DataFrame()
 
-    return searcher.findPlayerMatches(data="match_player")
-
-# function to gather match info based on modules created by matchsearch
+# function to gather player time-series stats via live Deadlock API
 def get_match_info(hero_id, team, match_id):
-    searcher = matchSearcher(
-    con = con,
-    heroID = hero_id
-    )
-
-    return searcher.playerMatchInfo(
-        data = "match_player",
-        team = team,
-        heroID = hero_id,
-        matchID = match_id
-    )
-    
-def get_modeled_match(match_id):
-
-    searcher = matchSearcher(
-        con = con,
-        matchID = match_id
-    )
-
-    return searcher.modeledMatch(data="match_player")
-    
-st.set_page_config(page_title = "Deadlock Win Predictor", layout = "wide")
+    info = matchsearch.fetch_match_metadata(match_id)
+    return matchsearch.get_player_timeseries(
+        info,
+        hero_id = hero_id,
+        team = team
+    ) if info else pd.DataFrame()
 
 # function to make a graph using modules from visualizer code
 # used to stop repeating code 
@@ -192,11 +100,8 @@ if st.sidebar.button("Search", type = "secondary", icon = ":material/database_se
         st.session_state.playerInfo = None
     
 def get_random_matches(limit=5):
-    return con.execute(f"""
-        SELECT DISTINCT match_id
-        FROM match_player
-        USING SAMPLE {limit} ROWS
-    """).df()
+    rand_id = matchsearch.pick_random_match_id()
+    return pd.DataFrame({"match_id": [rand_id]}) if rand_id is not None else pd.DataFrame()
     
 if st.sidebar.button("Pick Random Match", type="secondary", icon=":material/shuffle:"):
     random_df = get_random_matches(limit=1)
@@ -256,7 +161,7 @@ if st.session_state.match_id is not None:
                         st.session_state.hero_id = selected_hero
                         st.session_state.team_id = selected_team
                     
-                        st.sidebar.caption(f"SELECTED HERO: {matches["hero"].iloc[selected_row]}")
+                        st.sidebar.caption(f"SELECTED HERO: {matches['hero'].iloc[selected_row]}")
                         
                     
                         st.session_state.playerInfo = get_match_info(
@@ -285,22 +190,23 @@ if (
         or st.session_state.predicted_player != current_player
     ):
 
-        st.session_state.predictions = winPredictor.predictSelectedMatch(
-            st.session_state.match_id,
+        match_info_raw = matchsearch.fetch_match_metadata(st.session_state.match_id)
+        st.session_state.predictions = winPredictor.predict_match_from_metadata(
+            match_info_raw,
             player_team=st.session_state.team_id,
             player_hero=st.session_state.hero_id
-        )
+        ) if match_info_raw else pd.DataFrame()
 
         st.session_state.predicted_player = current_player
 
     predictions = st.session_state.predictions
 
-    if predictions is None or predictions.is_empty():
+    if predictions is None or predictions.empty:
         st.warning("Not enough historical data to generate predictions.")
 
     else:
         # Convert to pandas only for plotting
-        plot_df = predictions.to_pandas()
+        plot_df = predictions
 
         minutes = plot_df["stat_time_stamp_s"] / 60
         prob = plot_df["player_win_prob"]
@@ -321,27 +227,34 @@ if (
         # Timestamp selection
         timestamp_labels = {
             row["stat_time_stamp_s"]: f'{row["elapsed_min"]:.0f} min'
-            for row in predictions.iter_rows(named=True)
+            for _, row in predictions.iterrows()
         }
 
         timestamps = list(timestamp_labels.keys())
 
-        selected_timestamp = st.select_slider(
-            "Select a timestamp to view SHAP contributions to your team's win probability",
-            options=timestamps,
-            format_func=lambda ts: timestamp_labels[ts]
-        )
+        if len(timestamps) > 1:
+            selected_timestamp = st.select_slider(
+                "Select a timestamp to view SHAP contributions to your team's win probability",
+                options=timestamps,
+                format_func=lambda ts: timestamp_labels[ts]
+            )
+        else:
+            selected_timestamp = timestamps[0]
 
         # get prediction at selected timestamp
         selected_row = (
             predictions
-            .filter(pl.col("stat_time_stamp_s") == selected_timestamp)
-            .row(0, named=True)
+            .loc[predictions["stat_time_stamp_s"] == selected_timestamp]
+            .iloc[0]
         )
-
+        
+        hero_name = winPredictor.ALL_HEROES.get(
+            int(selected_row["hero_id"]),
+            "Unknown Hero"
+        )
         # display selected timestamp
         st.subheader(
-            f"Player Impact at {selected_row['elapsed_min']:.0f} minutes"
+            f"{hero_name} Impact at {selected_row['elapsed_min']:.0f} minutes"
         )
 
         # extract SHAP contributions
@@ -373,6 +286,79 @@ if (
 
         st.session_state.predictions = predictions
         st.session_state.predicted_player = current_player
+        
+        st.subheader(f"Margins at {selected_row['elapsed_min']:.0f} minutes")
+        player_margins = json.loads(selected_row["player_margins"])
+
+        col1, col2 = st.columns(2)
+
+        # create columns for each team to show impact at selected time in game
+        for col, team, team_margin in [
+            (col1, "Team0", selected_row["team0_margin"]),
+            (col2, "Team1", selected_row["team1_margin"])
+        ]:
+
+            with col:
+                st.subheader(team)
+                
+                st.caption(f"Team Average Margin: {team_margin:+.3f}")
+
+                team_players = sorted(
+                    [p for p in player_margins if p["team"] == team],
+                    key = lambda p: p["margin"],
+                    reverse = True
+                )
+
+                for player in team_players:
+                    st.caption("") # used for spacing
+                    st.write(f"**{player['hero_name']}**")
+
+                    # calculate the players margin in comparison to their team avg and opponent
+                    player_margin = player["margin"]
+
+                    team_avg = (
+                        selected_row["team0_margin"]
+                        if player["team"] == "Team0"
+                        else selected_row["team1_margin"]
+                    )
+
+                    opponent_avg = (
+                        selected_row["team1_margin"]
+                        if player["team"] == "Team0"
+                        else selected_row["team0_margin"]
+                    )
+                    
+                    team_diff = player_margin - team_avg
+                    opp_diff = player_margin - opponent_avg
+
+                    st.caption(
+                        f"Player: {player_margin:+.3f} | "
+                        f"Vs. Team Avg: {team_diff:+.3f} | "
+                        f"Vs. Enemy Avg: {opp_diff:+.3f}"
+                    )
+
+                    # shows top 4 margins (absolute) based on >= 0 with conditional formatting for color
+                    for feature, contribution in player["top_drivers"]:
+                        color = "#2E8B57" if contribution >= 0 else "#C0392B"
+                        bg = "rgba(76, 143, 49, 0.12)" if contribution >= 0 else "rgba(165, 20, 20, 0.12)"
+
+                        st.markdown(
+                            f"""
+                            <div style="
+                                background-color: {bg};
+                                padding: 3px 8px;
+                                margin: 0px 0 3px 0;
+                                border-radius: 4px;
+                                font-size: 13px;
+                            ">
+                                <b>{feature}</b>
+                                <span style="float: right; color: {color};">
+                                    {contribution:+.4f}
+                                </span>
+                            </div>
+                            """,
+                            unsafe_allow_html=True
+                        )
     
     match_info = st.session_state.playerInfo
     # graphs for statistics

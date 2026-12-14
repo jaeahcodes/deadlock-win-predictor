@@ -89,7 +89,7 @@ class deadlockVisualizer:
             mode = "lines+markers",
             line = dict(color = "#222222", width = 1.5),
             marker = dict(size = 6),
-            name = f"Team {team} Win Probability",
+            name = f"{team} Win Probability",
             hovertemplate=(
                 "Time: %{x:.0f} min"
                 "<br> Win Probability: %{y:.2%}"
@@ -108,7 +108,7 @@ class deadlockVisualizer:
         fig.update_layout(
             title = f"Win Probability Curve — Match {matchID} (Actual Outcome: {outcome})",
             xaxis_title = "Match Time (Minutes)",
-            yaxis_title = f"Team {team} Win Probability",
+            yaxis_title = f"{team} Win Probability",
             yaxis = dict(
                 range = [0, 1],
                 tickformat=".0%"
@@ -184,7 +184,9 @@ class deadlockVisualizer:
                     boss = "gold_bosses",
                     treasure = "gold_treasure",
                     denies = "gold_denied",
-                    gold_lost = "gold_lost"):
+                    gold_lost = "gold_lost",
+                    gold_breakable = "gold_breakable",
+                    gold_bonus = "gold_bonus"):
         """
         Creates a plot of a players net worth over the course of a game.
         
@@ -194,13 +196,14 @@ class deadlockVisualizer:
             Plotted net worth over the course of a match.
         """
         
-        sources = [kills, laning, neutral, boss, treasure, denies]
+        sources = [kills, laning, neutral, boss, treasure, denies, gold_breakable, gold_bonus]
 
-        labels = ["Hero Kills", "Lane Creeps", "Neutrals (Jungle)", "Objectives", "Treasure", "Denies"]
+        labels = ["Hero Kills & Assists", "Lane Creeps", "Neutrals (Jungle)", "Objectives", "Treasure", "Denies", "Breakables", "Team Bonus"]
 
         colors = [
             "#49a467", "#2e7360", "#2e7312",
-            "#4c8f31", "#92d277", "#8DDCDC"
+            "#4c8f31", "#92d277", "#8DDCDC",
+            "#9EEEB2", "#EEE582"
         ]
 
         fig = go.Figure()
@@ -225,12 +228,12 @@ class deadlockVisualizer:
         # gold lost below zero
         fig.add_trace(go.Scatter(
             x = df[min],
-            y =- df[gold_lost],
+            y = -df[gold_lost],
             mode = "lines",
             name = "Gold Lost",
             stackgroup = "negative",
             line = dict(width = 0.5, color = "#A51414"),
-            fillcolor = "rgba(165, 20, 20, 0.35)",
+            fillcolor = "rgba(165, 20, 20)",
             hovertemplate = (
                 "Time: %{x:.0f} min"
                 "<br>Gold Lost: %{customdata:,.0f} souls"
@@ -279,7 +282,7 @@ class deadlockVisualizer:
 
         return fig
         
-        
+    # figure to display SHAP contributions for a player towards win probability
     def plotSHAP(df):
         fig = px.bar(
         df,

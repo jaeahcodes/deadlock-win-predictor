@@ -5,30 +5,24 @@ st.set_page_config(
     layout = "wide"
 )
 
-# page with poster-like discussion
-summary_page = st.Page(
-    "pages/summary.py",
-    title = "Research Summary",
-    icon = ":material/analytics:",
-    default = True
-)
-
 # page for player stat  analysis
 player_page = st.Page(
     "pages/player_analysis.py",
     title = "Player Analysis",
-    icon = ":material/manage_search:"
+    icon = ":material/manage_search:",
+    default = True
+)
+# page with poster
+summary_page = st.Page(
+    "pages/summary.py",
+    title = "Research Summary",
+    icon = ":material/analytics:",
+
 )
 
-# page for full research paper
-paper_page = st.Page(
-    "pages/paper.py",
-    title = "Research Paper",
-    icon = ":material/article:"
-)
 
 pg = st.navigation(
-    [summary_page, player_page, paper_page],
+    [player_page, summary_page],
     position = "top"
 )
 
