@@ -47,7 +47,7 @@ python3 scripts/data_extraction/extract_match_player_binned.py --target-matches 
 ```
 ## Featured Deliverables
 
-[Link to tool]
+Win-Predictor Dashboard: in dashboard folder
 
 ## Contributing Members
 
