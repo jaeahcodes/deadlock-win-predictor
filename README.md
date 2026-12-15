@@ -5,6 +5,8 @@ This project builds a live-win predictor tool for Deadlock matches that estimate
 
 #### Project Status: [Active]
 
+[Report Link](https://docs.google.com/document/d/1EVoO3Jj0OtMh19BsfDLfTpi-PRivsbY0h-rNdzvAzrA/edit?usp=sharing)
+
 ## Overview
 
 The Problem: Most players and analysts already recognize that a net worth lead correlates with winning. Yet, it is often unclear which concrete objectives or playstyles (such as boss damage, lane/neutral farm, denies, healing/damage mitigation, item timings, etc.) drive wins beyond soul/networth gaps. At the same time, raw Deadlock Parquet and JSON match data is large and deeply nested, making naive processing slow and error-prone. By combining resumable ingestion, cleaning, and 180-second temporal features, the project models live-win probability while surfacing high-leverage objectives and strategies over time. 
