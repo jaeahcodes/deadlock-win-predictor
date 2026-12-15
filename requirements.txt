@@ -6,3 +6,4 @@ lightgbm==4.6.0
 certifi==2024.12.14
 requests==2.34.2
 joblib==1.4.2
+pyarrow>=17.0.0
